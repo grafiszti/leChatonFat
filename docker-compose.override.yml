@@ -8,11 +8,5 @@ services:
               count: all
               capabilities: [gpu]
 
-  embeddings:
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+  # The embedding server intentionally stays on CPU (EMBEDDING_GPU_LAYERS=0)
+  # so it never competes with the LLM for VRAM.

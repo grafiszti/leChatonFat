@@ -25,9 +25,10 @@ SERVER_CMD=(
     --port 8084
     --embeddings
     --ctx-size "${EMBEDDING_CTX:-8192}"
-    --threads "${EMBEDDING_THREADS:-4}"
+    --threads "${EMBEDDING_THREADS:-6}"
     --batch-size "${EMBEDDING_BATCH_SIZE:-8192}"
     --ubatch-size "${EMBEDDING_UBATCH_SIZE:-8192}"
+    --n-gpu-layers "${EMBEDDING_GPU_LAYERS:-0}"
 )
 
 echo "Starting llama.cpp embedding server..."
@@ -35,7 +36,8 @@ echo "  Model:       ${EMBEDDING_MODEL}"
 echo "  Model path:  ${MODEL_PATH}"
 echo "  Port:        8084"
 echo "  Context:     ${EMBEDDING_CTX:-8192}"
-echo "  Threads:     ${EMBEDDING_THREADS:-4}"
+echo "  Threads:     ${EMBEDDING_THREADS:-6}"
+echo "  GPU layers:  ${EMBEDDING_GPU_LAYERS:-0}"
 echo "  Embed dim:   ${EMBEDDING_DIM:-1024}"
 echo ""
 

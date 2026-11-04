@@ -51,10 +51,11 @@ started in `--embeddings` mode instead of chat mode.
 - Model GGUF goes in `./models/` (shared bind mount) — reuse `make download_*` pattern.
   **Verified**: repo `Qwen/Qwen3-Embedding-0.6B-GGUF` file `Qwen3-Embedding-0.6B-Q8_0.gguf`,
   1024-dim (confirmed via live `/v1/embeddings` response).
-- GPU: same CUDA image and the same nvidia runtime reservation as the main `llama` service
-  (via `docker-compose.override.yml`). Without it the container silently runs on CPU and
-  embedding batches take ~40s instead of <1s.**Verified**: with the reservation, an 8×600-word
-  batch embeds in ~0.6s on an RTX 2070 Super.
+- CPU by default (`EMBEDDING_GPU_LAYERS=0`): the 0.6B model is small enough to embed on
+  CPU threads, and this keeps all VRAM available to the main LLM. Set
+  `EMBEDDING_GPU_LAYERS=all` and re-add the nvidia reservation in
+  `docker-compose.override.yml` if you prefer faster ingestion at the cost of competing
+  with the LLM for VRAM (an 8×600-word batch embeds in ~0.6s on an RTX 2070 Super).
 
 ### 2. `qdrant` — vector database
 

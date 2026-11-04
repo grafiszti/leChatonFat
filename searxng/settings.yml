@@ -1,0 +1,16 @@
+use_default_settings: true
+
+server:
+  image_proxy: true
+  # Local/dev instance bound to 127.0.0.1; no rate limiter needed for MCP calls.
+  limiter: false
+  # secret_key is supplied via the SEARXNG_SECRET environment variable.
+
+search:
+  formats:
+    - html
+    - json
+
+engines:
+  - name: wikidata
+    disabled: true

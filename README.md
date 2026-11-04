@@ -5,9 +5,9 @@
 A Docker-based setup for running llama.cpp server with GPU acceleration, SearXNG web search, and MCP tool servers — optimized for use as a local LLM provider for the Opencode coding assistant.
 
 ## Features
-- **GPU Acceleration**: Configured for NVIDIA GPUs with optimized settings
+- **GPU Acceleration**: Multi-GPU layer splitting with configurable tensor split
 - **Docker Compose**: Easy setup and management with auto-detection (GPU/CPU)
-- **Speculative Decoding**: Fit-based speculative decoding with configurable batch sizes
+- **Memory-fit Offload**: `--fit` auto-adjusts GPU offload and context to available VRAM
 - **Configurable Inference**: Sampling parameters, penalties, reasoning mode, and more via `.env`
 - **Jinja Chat Template**: Bundled chat template for improved model formatting
 - **Auto-generated Config**: Generate `opencode.json` from `.env` via script
@@ -41,27 +41,35 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 
 | Variable           | Default                           | Description                                     |
 |--------------------|-----------------------------------|-------------------------------------------------|
-| `MODEL_NAME`       | `Qwen3.6-35B-A3B-UD-Q4_K_XL`      | GGUF model filename (without `.gguf` extension) |
+| `MODEL_NAME`       | `Qwen3.6-35B-A3B-UD-Q3_K_M`       | GGUF model filename (without `.gguf` extension) |
 | `MODEL_NAME_ALIAS` | `qwen3.6-35b`                     | Alias for the model (used in opencode.json)     |
 | `HF_REPO`          | `unsloth/Qwen3.6-35B-A3B-UD-GGUF` | Hugging Face repository for model download      |
 | `CTX_SIZE`         | `98304`                           | Context window size in tokens                   |
 | `FLASH_ATTN`       | `on`                              | Enable flash attention                          |
-| `THREADS`          | `5`                               | CPU threads for inference                       |
-| `BATCH_SIZE`       | `256`                             | Prompt processing batch size                    |
+| `THREADS`          | `6`                               | CPU threads for inference (physical cores)      |
+| `BATCH_SIZE`       | `512`                             | Prompt processing batch size                    |
 | `CACHE_TYPE_K`     | `q4_0`                            | KV cache type for K tensor                      |
 | `CACHE_TYPE_V`     | `q4_0`                            | KV cache type for V tensor                      |
-| `NO_MMAP`          | `false`                           | Disable memory-mapped model loading             |
+| `NO_MMAP`          | `true`                            | Disable memory-mapped model loading             |
 | `PARALLEL`         | `1`                               | Context parallelism                             |
-| `CACHE_RAM`        | `4096`                            | KV cache memory budget in MiB                   |
+| `CACHE_RAM`        | `4096`                            | Prompt cache memory budget in MiB               |
 
-### Speculative Decoding (Fit)
-| Variable      | Default | Description                           |
-|---------------|---------|---------------------------------------|
-| `FIT`         | `on`    | Enable fit-based speculative decoding |
-| `FIT_TARGET`  | `256`   | Fit target sequence length            |
-| `FIT_CTX`     | `98304` | Fit context size                      |
-| `UBATCH_SIZE` | `256`   | Unbatched (speculative) batch size    |
-| `POLL_BATCH`  | `0`     | Poll batch size                       |
+### GPU Offload
+| Variable       | Default | Description                                                        |
+|----------------|---------|--------------------------------------------------------------------|
+| `GPU_LAYERS`   | `all`   | Layers to offload: `all`, `auto`, or a number                      |
+| `SPLIT_MODE`   | `layer` | How to split across GPUs: `layer`, `row`, `tensor`, `none`        |
+| `TENSOR_SPLIT` | `40,60` | Fraction per GPU (comma-separated, e.g. `40,60`)                   |
+| `MAIN_GPU`     | *(empty)* | Primary GPU index for intermediate results/KV                    |
+
+### Memory Fit
+| Variable      | Default | Description                                                    |
+|---------------|---------|----------------------------------------------------------------|
+| `FIT`         | `on`    | Auto-adjust unset offload/context args to fit device memory    |
+| `FIT_TARGET`  | `1024`  | Target free-memory margin per device in MiB                    |
+| `FIT_CTX`     | `98304` | Minimum context size the fit pass may choose                   |
+| `UBATCH_SIZE` | `512`   | Physical batch size for prompt processing                      |
+| `POLL_BATCH`  | `0`     | Poll batch size                                                |
 
 ### Sampling & Penalties
 | Variable           | Default | Description                   |
@@ -132,7 +140,7 @@ The project runs these services via Docker Compose:
 
 - **llama**: The llama.cpp LLM server (main inference, `http://localhost:8001`)
 - **searxng**: Self-hosted SearXNG web search engine (`http://localhost:8081`)
-- **embeddings**: Dedicated llama.cpp instance in `--embeddings` mode serving the RAG vector model (`Qwen3-Embedding-0.6B-Q8_0`)
+- **embeddings**: Dedicated llama.cpp instance in `--embeddings` mode serving the RAG vector model (`Qwen3-Embedding-0.6B-Q8_0`); runs on CPU so it does not compete with the LLM for VRAM
 - **qdrant**: Vector database holding the RAG knowledge-base chunks
 - **rag**: FastAPI RAG service — ingestion, chunking, embedding, and semantic search (`http://localhost:8002`)
 

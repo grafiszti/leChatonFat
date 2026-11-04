@@ -21,7 +21,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 240s
 
   searxng:
     image: searxng/searxng:2026.7.26-b060c780d
@@ -33,10 +33,11 @@ services:
 
     environment:
       - SEARXNG_BASE_URL=http://searxng:8080/
-      - SEARXNG_SECRET=${SEARXNG_SECRET:-}
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-lechattonfat-local-dev-secret}
 
     volumes:
       - searxng_data:/etc/searxng
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
   embeddings:
     build: ./embeddings            # dedicated llama.cpp --embeddings instance
