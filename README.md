@@ -57,10 +57,15 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 ### GPU Offload
 | Variable       | Default | Description                                                        |
 |----------------|---------|--------------------------------------------------------------------|
-| `GPU_LAYERS`   | `all`   | Layers to offload: `all`, `auto`, or a number                      |
+| `GPU_LAYERS`   | `auto`  | Layers to offload: `all`, `auto`, or a number                      |
 | `SPLIT_MODE`   | `layer` | How to split across GPUs: `layer`, `row`, `tensor`, `none`        |
-| `TENSOR_SPLIT` | `40,60` | Fraction per GPU (comma-separated, e.g. `40,60`)                   |
+| `TENSOR_SPLIT` | *(empty)* | Fraction per GPU (`auto`), or e.g. `40,60` to pin a ratio       |
 | `MAIN_GPU`     | *(empty)* | Primary GPU index for intermediate results/KV                    |
+
+`GPU_LAYERS=auto` keeps the setup resilient to hardware changes: with two GPUs it
+offloads the model across both; with a single GPU it offloads what fits and keeps the
+remaining layers on the CPU. Using `all` hard-fails with an out-of-memory error when
+the model no longer fits on the remaining GPU.
 
 ### Memory Fit
 | Variable      | Default | Description                                                    |
