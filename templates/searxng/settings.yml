@@ -1,0 +1,13 @@
+# SearXNG configuration overrides, merged over the image defaults.
+# The MCP server (mcps/searxng) queries the JSON API, which is disabled by
+# default in the official image, so enable it explicitly here.
+use_default_settings: true
+
+search:
+  formats:
+    - html
+    - json
+
+server:
+  limiter: false
+  image_proxy: true

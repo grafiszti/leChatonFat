@@ -1,5 +1,26 @@
+# Pinned llama.cpp base images (override with `make LLAMA_IMAGE_GPU=... up`)
+LLAMA_IMAGE_CPU ?= ghcr.io/ggml-org/llama.cpp:server-b12921
+LLAMA_IMAGE_GPU ?= ghcr.io/ggml-org/llama.cpp:server-cuda-b12921
+
 # ---------------------------- Docker management ----------------------------
 up:
+	@if [ ! -f .env ]; then \
+		echo "Error: .env not found. Run 'make copy_env' first." >&2; \
+		exit 1; \
+	fi
+	@if ! grep -qE '^SEARXNG_SECRET=.+' .env; then \
+		SECRET=$$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); \
+		if grep -qE '^SEARXNG_SECRET=' .env; then \
+			sed -i.bak "s|^SEARXNG_SECRET=.*|SEARXNG_SECRET=$$SECRET|" .env && rm -f .env.bak; \
+		else \
+			printf '\nSEARXNG_SECRET=%s\n' "$$SECRET" >> .env; \
+		fi; \
+		echo "Generated SEARXNG_SECRET in .env"; \
+	fi
+	@MODEL=$$(grep '^MODEL_NAME=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	if [ ! -f "models/$$MODEL.gguf" ]; then \
+		echo "Warning: models/$$MODEL.gguf not found — run 'make download_qwen' before starting." >&2; \
+	fi
 	@docker image inspect lechatonfat-mcp-browser > /dev/null 2>&1 || { \
 		echo "MCP browser image not found — building..."; \
 		docker build -t lechatonfat-mcp-browser mcps/browser; \
@@ -8,19 +29,15 @@ up:
 		echo "MCP SearXNG image not found — building..."; \
 		docker build --network=host -t lechatonfat-searxng-mcp mcps/searxng; \
 	}
-	@if [ -f .env ]; then \
-		FORCE_CPU=$$(grep '^FORCE_CPU=' .env | head -1 | cut -d'=' -f2); \
-	else \
-		FORCE_CPU=off; \
-	fi; \
+	@FORCE_CPU=$$(grep '^FORCE_CPU=' .env | head -1 | cut -d'=' -f2); \
 	if [ "$$FORCE_CPU" = "on" ] || ! (command -v nvidia-smi > /dev/null 2>&1 && docker info 2>/dev/null | grep -q "nvidia"); then \
 		echo "CPU runtime"; \
-		docker compose -f docker-compose.yml build; \
-		docker compose -f docker-compose.yml up -d; \
+		LLAMA_IMAGE=$(LLAMA_IMAGE_CPU) docker compose -f docker-compose.yml build; \
+		LLAMA_IMAGE=$(LLAMA_IMAGE_CPU) docker compose -f docker-compose.yml up -d; \
 	else \
 		echo "GPU detected - using NVIDIA runtime"; \
-		docker compose -f docker-compose.yml -f docker-compose.override.yml build; \
-		docker compose -f docker-compose.yml -f docker-compose.override.yml up -d; \
+		LLAMA_IMAGE=$(LLAMA_IMAGE_GPU) docker compose -f docker-compose.yml -f docker-compose.override.yml build; \
+		LLAMA_IMAGE=$(LLAMA_IMAGE_GPU) docker compose -f docker-compose.yml -f docker-compose.override.yml up -d; \
 	fi
 
 down:
@@ -28,7 +45,9 @@ down:
 
 # ---------------------------- Deployment validation ----------------------------
 validate:
-	curl http://localhost:8001/health
+	@if [ ! -f .env ]; then echo "Error: .env file not found" >&2; exit 1; fi
+	@PORT=$$(grep '^PORT_EXTERNAL=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	curl "http://localhost:$${PORT:-8001}/health"
 
 # ---------------------------- Hardware validation ----------------------------
 check_docker:
@@ -37,7 +56,7 @@ check_docker:
 	else \
 		echo "✗ Docker is NOT installed"; \
 	fi
-	@if command -v docker compose > /dev/null 2>&1; then \
+	@if docker compose version > /dev/null 2>&1; then \
 		echo "✓ Docker Compose is installed"; \
 	else \
 		echo "✗ Docker Compose is NOT installed"; \
@@ -66,7 +85,10 @@ check_gpu:
 
 smoke_test:
 	@if [ ! -f .env ]; then echo "Error: .env file not found" >&2; exit 1; fi
-	@MODEL=$$(grep '^MODEL_NAME=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	@MODEL=$$(grep '^MODEL_NAME_ALIAS=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	if [ -z "$$MODEL" ]; then \
+		MODEL=$$(grep '^MODEL_NAME=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	fi; \
 	PORT=$$(grep '^PORT_EXTERNAL=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
 	PORT=$${PORT:-8001}; \
 	echo "Using model: $$MODEL on port $$PORT"; \
@@ -88,7 +110,15 @@ generate_opencode_config:
 	bash generate_opencode_config.sh
 
 copy_env:
-	cp templates/.env.template .env
+	@if [ -f .env ]; then \
+		echo ".env already exists — leaving it untouched."; \
+	else \
+		cp templates/.env.template .env; \
+		SECRET=$$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); \
+		sed -i.bak "s|^SEARXNG_SECRET=.*|SEARXNG_SECRET=$$SECRET|" .env; \
+		rm -f .env.bak; \
+		echo "Created .env with a generated SEARXNG_SECRET."; \
+	fi
 
 # ---------------------------- Installing third-party tools ----------------------------
 install_opencode:

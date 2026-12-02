@@ -18,7 +18,7 @@ env_var() {
     val=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" ".env" \
         | tail -n 1 \
         | sed 's/^[^=]*=[[:space:]]*//' \
-        | sed 's/[[:space:]]*$//')
+        | sed 's/[[:space:]]*$//' || true)
 
     # strip surrounding quotes (both single and double)
     val="${val#\"}"
@@ -98,4 +98,8 @@ echo "Successfully generated opencode.json with:"
 echo "  MODEL_NAME:       $MODEL_NAME"
 echo "  MODEL_NAME_ALIAS: $MODEL_NAME_ALIAS"
 echo "  PORT:             $PORT"
-echo "  SEARXNG_SECRET:   ${SEARXNG_SECRET:+set}${SEARXNG_SECRET:-empty}"
+if [ -n "$SEARXNG_SECRET" ]; then
+    echo "  SEARXNG_SECRET:   set"
+else
+    echo "  SEARXNG_SECRET:   empty"
+fi

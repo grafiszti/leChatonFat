@@ -9,14 +9,14 @@
         "baseURL": "http://localhost:{{PORT_EXTERNAL}}/v1"
       },
       "models": {
-        "{{MODEL_NAME}}": {
+        "{{MODEL_NAME_ALIAS}}": {
           "name": "{{MODEL_NAME_ALIAS}}"
         }
       }
     }
   },
 
-  "model": "llamacpp/{{MODEL_NAME}}",
+  "model": "llamacpp/{{MODEL_NAME_ALIAS}}",
 
   "disabled_providers": [
     "openai",

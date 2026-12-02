@@ -1,13 +1,7 @@
 #!/bin/bash
 set -e
 
-# Environment variables are loaded from .env
-# Load .env file
-if [ -f .env ]; then
-    set -a
-    . .env
-    set +a
-fi
+# Environment variables are provided by Docker Compose (env_file: .env).
 
 # Validate model file exists
 MODEL_PATH="/models/${MODEL_NAME}.gguf"
@@ -34,15 +28,21 @@ SERVER_CMD=(
     --threads "${THREADS}"
 )
 
+# Expose the friendly alias via /v1/models and opencode.json.
+if [[ -n "${MODEL_NAME_ALIAS}" ]]; then
+    SERVER_CMD+=(--alias "${MODEL_NAME_ALIAS}")
+fi
+
 if [[ "${NO_MMAP}" == "true" ]]; then
-    SERVER_CMD+=(--no-mmap)
+    SERVER_CMD+=(--load-mode none)
 fi
 
 # GPU offload / multi-GPU split
+GPU_LAYERS_EFFECTIVE="${GPU_LAYERS:-auto}"
 if [[ "${FORCE_CPU}" == "on" ]]; then
     SERVER_CMD+=(--n-gpu-layers 0)
 else
-    SERVER_CMD+=(--n-gpu-layers "${GPU_LAYERS:-all}")
+    SERVER_CMD+=(--n-gpu-layers "${GPU_LAYERS_EFFECTIVE}")
     if [[ -n "${SPLIT_MODE}" ]]; then
         SERVER_CMD+=(--split-mode "${SPLIT_MODE}")
     fi
@@ -54,10 +54,41 @@ else
     fi
 fi
 
-if [[ "${FIT}" == "on" ]]; then
-    SERVER_CMD+=(--fit "${FIT}")
-    SERVER_CMD+=(--fit-target "${FIT_TARGET}")
-    SERVER_CMD+=(--fit-ctx "${FIT_CTX}")
+# Memory fit. With FIT=on, llama.cpp can only adjust arguments that were not
+# set explicitly: leave GPU_LAYERS=auto and TENSOR_SPLIT empty to let --fit
+# choose both the offload and the multi-GPU split from available device memory.
+if [[ "${FORCE_CPU}" == "on" ]]; then
+    FIT_EFFECTIVE=off
+    SERVER_CMD+=(--fit off)
+else
+    case "${FIT:-on}" in
+        off|false|0)
+            FIT_EFFECTIVE=off
+            SERVER_CMD+=(--fit off)
+            ;;
+        *)
+            FIT_EFFECTIVE=on
+            SERVER_CMD+=(--fit on)
+            if [[ -n "${FIT_TARGET}" ]]; then
+                SERVER_CMD+=(--fit-target "${FIT_TARGET}")
+            fi
+            if [[ -n "${FIT_CTX}" ]]; then
+                SERVER_CMD+=(--fit-ctx "${FIT_CTX}")
+            fi
+            if [[ -n "${TENSOR_SPLIT}" ]]; then
+                echo "Warning: TENSOR_SPLIT is set, so --fit will not adjust the multi-GPU split." >&2
+            fi
+            if [[ "${GPU_LAYERS_EFFECTIVE}" != "auto" ]]; then
+                echo "Warning: GPU_LAYERS=${GPU_LAYERS_EFFECTIVE}, so --fit will not adjust GPU offload." >&2
+            fi
+            if [[ "${SPLIT_MODE}" == "row" ]]; then
+                echo "Warning: SPLIT_MODE=row is deprecated and --fit cannot adjust its split." >&2
+            fi
+            if [[ "${SPLIT_MODE}" == "tensor" ]]; then
+                echo "Warning: SPLIT_MODE=tensor is experimental, requires f16 KV cache and FIT=off." >&2
+            fi
+            ;;
+    esac
 fi
 
 if [[ -n "${UBATCH_SIZE}" ]]; then
@@ -113,6 +144,7 @@ fi
 # Print startup configuration
 echo "Starting llama.cpp server..."
 echo "  Model:      ${MODEL_NAME}"
+echo "  Alias:      ${MODEL_NAME_ALIAS:-<none>}"
 echo "  Model path: ${MODEL_PATH}"
 echo "  Host:       ${HOST}"
 echo "  Port (internal):  ${PORT_INTERNAL}"
@@ -123,12 +155,12 @@ echo "  Threads:    ${THREADS}"
 if [[ "${FORCE_CPU}" == "on" ]]; then
     echo "  Offload:    CPU only"
 else
-    echo "  Offload:    GPU layers=${GPU_LAYERS:-all} split=${SPLIT_MODE:-layer} tensor-split=${TENSOR_SPLIT:-auto}"
+    echo "  Offload:    GPU layers=${GPU_LAYERS_EFFECTIVE} split=${SPLIT_MODE:-layer} tensor-split=${TENSOR_SPLIT:-auto}"
 fi
-echo "  Fit:        ${FIT:-off}"
-if [[ "${FIT}" == "on" ]]; then
-    echo "  Fit Target: ${FIT_TARGET}"
-    echo "  Fit Ctx:    ${FIT_CTX}"
+echo "  Fit:        ${FIT_EFFECTIVE}"
+if [[ "${FIT_EFFECTIVE}" == "on" ]]; then
+    echo "  Fit Target: ${FIT_TARGET:-default}"
+    echo "  Fit Ctx:    ${FIT_CTX:-default}"
 fi
 echo "  Sampling:   temp=${TEMP:-1.0} top_p=${TOP_P:-1.0} top_k=${TOP_K:-0} min_p=${MIN_P:-0.0}"
 echo "  Penalties:  presence=${PRESENCE_PENALTY:-0.0} repeat=${REPEAT_PENALTY:-1.0}"

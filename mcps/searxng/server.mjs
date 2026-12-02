@@ -55,11 +55,6 @@ const searchSearXNG = async (query, categories, language) => {
     return (data.results || []).slice(0, 10).map((r, i) =>
       `${i + 1}. [${r.title}](${r.url})\n   ${(r.content || "").slice(0, 300)}`
     ).join("\n\n") || "No results found.";
-  } catch (err) {
-    if (err.name === "AbortError") {
-      return `SearXNG request timed out after ${TIMEOUT_MS / 1000}s`;
-    }
-    return `SearXNG search failed: ${err.message}`;
   } finally {
     clearTimeout(timer);
   }
@@ -70,10 +65,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     throw new Error(`Unknown tool: ${request.params.name}`);
   }
 
-  const { query, categories = "general", language = "all" } = request.params.arguments;
-  const text = await searchSearXNG(query, categories, language);
-
-  return { content: [{ type: "text", text }] };
+  const { query, categories = "general", language = "all" } = request.params.arguments ?? {};
+  try {
+    const text = await searchSearXNG(query, categories, language);
+    return { content: [{ type: "text", text }] };
+  } catch (err) {
+    const text = err.name === "AbortError"
+      ? `SearXNG request timed out after ${TIMEOUT_MS / 1000}s`
+      : `SearXNG search failed: ${err.message}`;
+    return { content: [{ type: "text", text }], isError: true };
+  }
 });
 
 const transport = new StdioServerTransport();

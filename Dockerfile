@@ -1,5 +1,8 @@
 # LLM Server Container
-FROM ghcr.io/ggml-org/llama.cpp:server-cuda
+# Pinned so the llama.cpp flags used by run.sh stay compatible across rebuilds.
+# Override with --build-arg LLAMA_IMAGE=... (make up selects CPU/GPU automatically).
+ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda-b12921
+FROM ${LLAMA_IMAGE}
 
 # Copy and setup run.sh for validation and startup
 COPY run.sh /app/run.sh

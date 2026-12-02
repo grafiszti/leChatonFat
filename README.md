@@ -5,9 +5,9 @@
 A Docker-based setup for running llama.cpp server with GPU acceleration, SearXNG web search, and MCP tool servers — optimized for use as a local LLM provider for the Opencode coding assistant.
 
 ## Features
-- **GPU Acceleration**: Multi-GPU layer splitting with configurable tensor split
+- **GPU Acceleration**: Multi-GPU layer splitting with automatic or manual tensor split
 - **Docker Compose**: Easy setup and management with auto-detection (GPU/CPU)
-- **Memory-fit Offload**: `--fit` auto-adjusts GPU offload and context to available VRAM
+- **Memory-fit Offload**: `--fit` auto-adjusts offload, split, and context to available VRAM
 - **Configurable Inference**: Sampling parameters, penalties, reasoning mode, and more via `.env`
 - **Jinja Chat Template**: Bundled chat template for improved model formatting
 - **Auto-generated Config**: Generate `opencode.json` from `.env` via script
@@ -23,8 +23,11 @@ A Docker-based setup for running llama.cpp server with GPU acceleration, SearXNG
 ## Quick Start
 
 ```bash
-# Copy environment template
+# Copy environment template (generates a SearXNG secret)
 make copy_env
+
+# Download the default model (first run only; skip if already in ./models)
+make download_qwen
 
 # Build and start the container (auto-detects GPU/CPU)
 make up
@@ -41,7 +44,7 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 | Variable           | Default                           | Description                                     |
 |--------------------|-----------------------------------|-------------------------------------------------|
 | `MODEL_NAME`       | `Qwen3.6-35B-A3B-UD-Q4_K_XL`      | GGUF model filename (without `.gguf` extension) |
-| `MODEL_NAME_ALIAS` | `qwen3.6-35b`                     | Alias for the model (used in opencode.json)     |
+| `MODEL_NAME_ALIAS` | `qwen3.6-35b`                     | Alias exposed by the server and used in opencode.json |
 | `HF_REPO`          | `unsloth/Qwen3.6-35B-A3B-UD-GGUF` | Hugging Face repository for model download      |
 | `CTX_SIZE`         | `98304`                           | Context window size in tokens                   |
 | `FLASH_ATTN`       | `on`                              | Enable flash attention                          |
@@ -49,17 +52,17 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 | `BATCH_SIZE`       | `256`                             | Prompt processing batch size                    |
 | `CACHE_TYPE_K`     | `q4_0`                            | KV cache type for K tensor                      |
 | `CACHE_TYPE_V`     | `q4_0`                            | KV cache type for V tensor                      |
-| `NO_MMAP`          | `false`                           | Disable memory-mapped model loading             |
+| `NO_MMAP`          | `false`                           | Disable memory-mapped loading (`--load-mode none`) |
 | `PARALLEL`         | `1`                               | Context parallelism                             |
 | `CACHE_RAM`        | `4096`                            | KV cache memory budget in MiB                   |
 
 ### GPU Offload
-| Variable       | Default | Description                                                        |
-|----------------|---------|--------------------------------------------------------------------|
-| `GPU_LAYERS`   | `all`   | Layers to offload: `all`, `auto`, or a number                      |
-| `SPLIT_MODE`   | `layer` | How to split across GPUs: `layer`, `row`, `tensor`, `none`        |
-| `TENSOR_SPLIT` | `40,60` | Fraction per GPU (comma-separated, e.g. `40,60`)                   |
-| `MAIN_GPU`     | *(empty)* | Primary GPU index for intermediate results/KV                    |
+| Variable       | Default   | Description                                                        |
+|----------------|-----------|--------------------------------------------------------------------|
+| `GPU_LAYERS`   | `auto`    | Layers to offload: `auto` (fit decides), `all`, or a number        |
+| `SPLIT_MODE`   | `layer`   | How to split across GPUs: `layer`, `row`, `tensor`, `none`         |
+| `TENSOR_SPLIT` | *(empty)* | Manual per-GPU proportions, e.g. `42,58`; empty = automatic by available device memory |
+| `MAIN_GPU`     | *(empty)* | GPU index for `none`/`row` modes (empty = default `0`)             |
 
 ### Memory Fit
 | Variable      | Default | Description                                                    |
@@ -69,6 +72,26 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 | `FIT_CTX`     | `98304` | Minimum context size the fit pass may choose                   |
 | `UBATCH_SIZE` | `256`   | Physical batch size for prompt processing                      |
 | `POLL_BATCH`  | `0`     | Poll batch size                                                |
+
+### Multi-GPU splitting
+
+The default is `SPLIT_MODE=layer` with an empty `TENSOR_SPLIT`. In layer mode
+llama.cpp splits the model automatically in proportion to the free memory of
+each GPU, which is the safest default for mixed or asymmetric cards. For an
+8 GB + 11 GB pair this naturally lands close to 42/58.
+
+Setting `TENSOR_SPLIT` (for example `42,58`) forces a fixed proportion. Be
+aware that an explicit `TENSOR_SPLIT` or a non-`auto` `GPU_LAYERS` disables the
+corresponding `--fit` adjustment: llama.cpp logs "failed to fit params to free
+device memory" and keeps the values you set. Leave both at their defaults
+unless you have measured a better split for your hardware.
+
+`MAIN_GPU` only matters for `SPLIT_MODE=none` and `row`; in the default
+`layer` mode the KV cache follows the layers across the GPUs.
+
+`tensor` mode is experimental, requires an unquantized KV cache
+(`CACHE_TYPE_K=f16`, `CACHE_TYPE_V=f16`) and does not support `--fit`, so set
+`FIT=off` when using it. `row` is deprecated; prefer `layer`.
 
 ### Sampling & Penalties
 | Variable           | Default | Description                   |
@@ -132,7 +155,16 @@ The project runs two services via Docker Compose:
 - **llama**: The llama.cpp LLM server (main inference)
 - **searxng**: Self-hosted SearXNG web search engine (`http://localhost:8081`)
 
-Both services include healthchecks and persistent data volumes.
+The `llama` service builds from a pinned llama.cpp base image:
+`server-cuda-b12921` on NVIDIA hosts and `server-b12921` on CPU-only hosts.
+Override them with `make LLAMA_IMAGE_GPU=... up` or
+`make LLAMA_IMAGE_CPU=... up` if you need a different build.
+
+Both services include persistent data volumes. The SearXNG container mounts
+`templates/searxng/settings.yml`, which enables the JSON API required by the
+`searxng-search` MCP server and disables the rate limiter for local use. Set a
+non-empty `SEARXNG_SECRET` in `.env` (`make copy_env` and `make up` generate one
+automatically when it is empty).
 
 ## Troubleshooting
 

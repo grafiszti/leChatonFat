@@ -2,7 +2,10 @@ name: lechatonfat
 
 services:
   llama:
-    build: .
+    build:
+      context: .
+      args:
+        LLAMA_IMAGE: ${LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b12921}
     container_name: llama-cpp
     restart: unless-stopped
 
@@ -37,6 +40,7 @@ services:
 
     volumes:
       - searxng_data:/etc/searxng
+      - ./templates/searxng/settings.yml:/etc/searxng/settings.yml:ro
 
 volumes:
   llama_cache:
