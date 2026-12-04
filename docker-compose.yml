@@ -5,7 +5,7 @@ services:
     build:
       context: .
       args:
-        LLAMA_IMAGE: ${LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b12921}
+        LLAMA_IMAGE: ${LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b12973}
     container_name: llama-cpp
     restart: unless-stopped
 

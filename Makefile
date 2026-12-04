@@ -1,6 +1,6 @@
 # Pinned llama.cpp base images (override with `make LLAMA_IMAGE_GPU=... up`)
-LLAMA_IMAGE_CPU ?= ghcr.io/ggml-org/llama.cpp:server-b12921
-LLAMA_IMAGE_GPU ?= ghcr.io/ggml-org/llama.cpp:server-cuda-b12921
+LLAMA_IMAGE_CPU ?= ghcr.io/ggml-org/llama.cpp:server-b12973
+LLAMA_IMAGE_GPU ?= ghcr.io/ggml-org/llama.cpp:server-cuda-b12973
 
 # ---------------------------- Docker management ----------------------------
 up:
@@ -132,11 +132,38 @@ download_qwen:
 	@if [ ! -f .env ]; then echo "Error: .env not found. Run 'make copy_env' first." >&2; exit 1; fi
 	@MODEL=$$(grep '^MODEL_NAME=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
 	REPO=$$(grep '^HF_REPO=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	SUBDIR=$$(grep '^HF_SUBDIR=' .env | head -1 | cut -d'=' -f2 | sed 's/^["'\''"]//;s/["'\''"]$$//'); \
+	if [ -z "$$MODEL" ] || [ -z "$$REPO" ]; then \
+		echo "Error: MODEL_NAME and HF_REPO must be set in .env" >&2; exit 1; \
+	fi; \
 	echo "Downloading $$MODEL from $$REPO..."; \
 	mkdir -p models; \
-	if [ -f "models/$$MODEL.gguf" ]; then \
-		echo "Model already exists at models/$$MODEL.gguf"; \
+	COUNT=$$(echo "$$MODEL" | sed -n 's/.*-[0-9]\{5\}-of-\([0-9]\{5\}\)$$/\1/p'); \
+	if [ -n "$$COUNT" ]; then \
+		COUNT_NUM=$$(echo "$$COUNT" | sed 's/^0*//'); \
+		[ -n "$$COUNT_NUM" ] || COUNT_NUM=0; \
+		PREFIX=$$(echo "$$MODEL" | sed 's/-[0-9]\{5\}-of-[0-9]\{5\}$$//'); \
+		FIRST=$$(printf '%s-00001-of-%s.gguf' "$$PREFIX" "$$COUNT"); \
+		PRESENT=$$(ls models/$${PREFIX}-*-of-$${COUNT}.gguf 2>/dev/null | wc -l); \
+		if [ -f "models/$$FIRST" ] && [ "$$PRESENT" -eq "$$COUNT_NUM" ]; then \
+			echo "Model already exists at models/$$FIRST (all $$COUNT_NUM shards present)"; \
+		else \
+			for i in $$(seq 1 "$$COUNT_NUM"); do \
+				SHARD=$$(printf '%s-%05d-of-%05d.gguf' "$$PREFIX" "$$i" "$$COUNT_NUM"); \
+				REMOTE="hf://$$REPO"; \
+				if [ -n "$$SUBDIR" ]; then REMOTE="$$REMOTE/$$SUBDIR"; fi; \
+				echo "  fetching $$SHARD"; \
+				hf download "$$REMOTE/$$SHARD" -o models; \
+			done; \
+			echo "Download complete: models/$$FIRST (and remaining shards)"; \
+		fi; \
 	else \
-		hf download "hf://$$REPO/$$MODEL.gguf" -o models; \
-		echo "Download complete: models/$$MODEL.gguf"; \
+		if [ -f "models/$$MODEL.gguf" ]; then \
+			echo "Model already exists at models/$$MODEL.gguf"; \
+		else \
+			REMOTE="hf://$$REPO"; \
+			if [ -n "$$SUBDIR" ]; then REMOTE="$$REMOTE/$$SUBDIR"; fi; \
+			hf download "$$REMOTE/$$MODEL.gguf" -o models; \
+			echo "Download complete: models/$$MODEL.gguf"; \
+		fi; \
 	fi

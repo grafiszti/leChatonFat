@@ -9,7 +9,7 @@ A Docker-based setup for running llama.cpp server with GPU acceleration, SearXNG
 - **Docker Compose**: Easy setup and management with auto-detection (GPU/CPU)
 - **Memory-fit Offload**: `--fit` auto-adjusts offload, split, and context to available VRAM
 - **Configurable Inference**: Sampling parameters, penalties, reasoning mode, and more via `.env`
-- **Jinja Chat Template**: Bundled chat template for improved model formatting
+- **Jinja Chat Template**: Uses Qwen4's built-in template by default; a bundled Qwen3.x template is available for older models
 - **Auto-generated Config**: Generate `opencode.json` from `.env` via script
 - **SearXNG Integration**: Self-hosted privacy-focused web search service
 - **MCP Servers**: Browser automation and SearXNG MCP tools for Opencode
@@ -41,20 +41,35 @@ make validate
 ### Model
 Use `make copy_env` to create `.env` file with all settings to configure:
 
-| Variable           | Default                           | Description                                     |
-|--------------------|-----------------------------------|-------------------------------------------------|
-| `MODEL_NAME`       | `Qwen3.6-35B-A3B-UD-Q4_K_XL`      | GGUF model filename (without `.gguf` extension) |
-| `MODEL_NAME_ALIAS` | `qwen3.6-35b`                     | Alias exposed by the server and used in opencode.json |
-| `HF_REPO`          | `unsloth/Qwen3.6-35B-A3B-UD-GGUF` | Hugging Face repository for model download      |
-| `CTX_SIZE`         | `98304`                           | Context window size in tokens                   |
-| `FLASH_ATTN`       | `on`                              | Enable flash attention                          |
-| `THREADS`          | `5`                               | CPU threads for inference                       |
-| `BATCH_SIZE`       | `256`                             | Prompt processing batch size                    |
-| `CACHE_TYPE_K`     | `q4_0`                            | KV cache type for K tensor                      |
-| `CACHE_TYPE_V`     | `q4_0`                            | KV cache type for V tensor                      |
-| `NO_MMAP`          | `false`                           | Disable memory-mapped loading (`--load-mode none`) |
-| `PARALLEL`         | `1`                               | Context parallelism                             |
-| `CACHE_RAM`        | `4096`                            | KV cache memory budget in MiB                   |
+| Variable           | Default                                        | Description                                     |
+|--------------------|------------------------------------------------|-------------------------------------------------|
+| `MODEL_NAME`       | `Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002`      | GGUF model filename (without `.gguf` extension) |
+| `MODEL_NAME_ALIAS` | `qwen4-35b`                                    | Alias exposed by the server and used in opencode.json |
+| `HF_REPO`          | `unsloth/Qwen4-35B-A3B-GGUF`                   | Hugging Face repository for model download      |
+| `HF_SUBDIR`        | `UD-Q3_K_XL`                                   | Subfolder inside `HF_REPO` holding this quant   |
+| `CTX_SIZE`         | `98304`                                        | Context window size in tokens                   |
+| `FLASH_ATTN`       | `on`                                           | Enable flash attention                          |
+| `THREADS`          | `5`                                            | CPU threads for inference                       |
+| `BATCH_SIZE`       | `256`                                          | Prompt processing batch size                    |
+| `CACHE_TYPE_K`     | `q4_0`                                         | KV cache type for K tensor                      |
+| `CACHE_TYPE_V`     | `q4_0`                                         | KV cache type for V tensor                      |
+| `NO_MMAP`          | `false`                                        | Disable memory-mapped loading (`--load-mode none`). Keep `false` for Qwen4 (Engram needs mmap) |
+| `PARALLEL`         | `1`                                            | Context parallelism                             |
+| `CACHE_RAM`        | `4096`                                         | KV cache memory budget in MiB                   |
+
+### Split GGUF models
+
+The default Qwen4 Q3_K_XL quant ships as two shards. Set `MODEL_NAME` to the
+**first shard** name without the `.gguf` extension
+(`...-00001-of-00002`). `run.sh` passes that file to `llama-server`, which
+loads the remaining shards automatically from the same directory, and checks
+that every shard is present before starting. All shards must live directly in
+`./models/`.
+
+`make download_qwen` understands both split and single-file models. For split
+models it reads `HF_SUBDIR` and downloads each shard from
+`hf://<HF_REPO>/<HF_SUBDIR>/`. The Q3_K_XL files are mirrored on the Hub under
+`UD-Q3_K_XL/`.
 
 ### GPU Offload
 | Variable       | Default   | Description                                                        |
@@ -94,20 +109,44 @@ unless you have measured a better split for your hardware.
 `FIT=off` when using it. `row` is deprecated; prefer `layer`.
 
 ### Sampling & Penalties
+
+The defaults below are Qwen4's **thinking mode**, recommended for coding and
+agent tasks. For non-thinking mode Qwen recommends `TEMP=0.7`,
+`TOP_P=0.80`, `PRESENCE_PENALTY=1.5` (and `REASONING=off`).
+
 | Variable           | Default | Description                   |
 |--------------------|---------|-------------------------------|
-| `TEMP`             | `0.6`   | Sampling temperature          |
+| `TEMP`             | `1.0`   | Sampling temperature          |
 | `TOP_P`            | `0.95`  | Top-p nucleus sampling        |
 | `TOP_K`            | `20`    | Top-k sampling                |
 | `MIN_P`            | `0.0`   | Minimum probability threshold |
 | `PRESENCE_PENALTY` | `0.0`   | Presence penalty              |
 | `REPEAT_PENALTY`   | `1.0`   | Repetition penalty            |
 
+### Qwen4 runtime tuning
+
+| Variable            | Default                      | Description                                                        |
+|---------------------|------------------------------|--------------------------------------------------------------------|
+| `JINJA`             | `on`                         | Enable `--jinja` (required for Qwen4's built-in tool-calling template) |
+| `LAZY_MODE`         | `on`                         | `--lazy-mode`; keeps Engram rows on disk and reads them on demand  |
+| `TENSOR_OVERRIDE`   | *(empty)*                    | Optional `-ot pattern=type`; leave empty so `--fit` can run        |
+| `SPEC_TYPE`         | `draft-mtp`                  | `--spec-type`; MTP speculative decoding (embedded in Unsloth quants) |
+| `SPEC_DRAFT_N_MAX`  | `2`                          | `--spec-draft-n-max`; tokens drafted per step                      |
+
+The Qwen4 architecture already marks the 20B Engram (`per_layer_token_embd`) as
+lazy, so `LAZY_MODE=on` + mmap streams it from disk without an `-ot` override.
+Any `TENSOR_OVERRIDE` makes llama.cpp abort its memory-fit pass; `run.sh` then
+disables `--fit`, so only set it if you also set `FIT=off` and tune
+`GPU_LAYERS`/`TENSOR_SPLIT` yourself.
+
+Qwen4 requires a recent llama.cpp build (support landed in b12969). The repo
+pins `server[-cuda]-b12973`.
+
 ### Features
 | Variable        | Default                         | Description                                                          |
 |-----------------|---------------------------------|----------------------------------------------------------------------|
 | `REASONING`     | `on`                            | Enable reasoning mode (`--reasoning on`)                             |
-| `CHAT_TEMPLATE` | `/app/qwen_chat_template.jinja` | Path to Jinja chat template file (empty = model's built-in template) |
+| `CHAT_TEMPLATE` | *(empty)*                       | Path to a custom Jinja template (empty = model's built-in template)  |
 
 ### Server
 | Variable           | Default   | Description                    |
@@ -142,7 +181,7 @@ The generated config includes MCP tool integration:
 | `make smoke_test`               | Run a sample chat completion request           |
 | `make generate_opencode_config` | Generate `opencode.json` from `.env`           |
 | `make copy_env`                 | Copy `templates/.env.template` to `.env`       |
-| `make download_qwen`            | Download the default Qwen model to `./models/` |
+| `make download_qwen`            | Download the default Qwen4 shards (or single-file model) to `./models/` |
 | `make install_huggingface_cli`  | Install Hugging Face CLI                       |
 | `make build-mcp-browser`        | Build the MCP browser server image             |
 | `make build-searxng-mcp`        | Build the MCP SearXNG server image             |
@@ -156,7 +195,7 @@ The project runs two services via Docker Compose:
 - **searxng**: Self-hosted SearXNG web search engine (`http://localhost:8081`)
 
 The `llama` service builds from a pinned llama.cpp base image:
-`server-cuda-b12921` on NVIDIA hosts and `server-b12921` on CPU-only hosts.
+`server-cuda-b12973` on NVIDIA hosts and `server-b12973` on CPU-only hosts.
 Override them with `make LLAMA_IMAGE_GPU=... up` or
 `make LLAMA_IMAGE_CPU=... up` if you need a different build.
 
@@ -201,6 +240,8 @@ If you encounter OOM errors:
 - Reduce `THREADS` or `CTX_SIZE`
 - Set `FORCE_CPU=on` to disable GPU offloading
 - Reduce `CACHE_RAM` or use a higher cache type (`q4_0` → `f16`)
+- For Qwen4: keep `TENSOR_OVERRIDE` empty (it disables `--fit`), raise
+  `FIT_TARGET` (e.g. `2048`), or temporarily set `SPEC_TYPE=` to drop MTP
 
 ## Data Persistence
 Model data is stored in `./models/` (bind-mounted), KV cache is stored in the `llama_cache` Docker volume, and SearXNG data in the `searxng_data` volume — all persist across container restarts.

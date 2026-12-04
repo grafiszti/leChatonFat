@@ -3,13 +3,34 @@ set -e
 
 # Environment variables are provided by Docker Compose (env_file: .env).
 
-# Validate model file exists
+# Validate model file exists. Split GGUFs are named
+# "...-NNNNN-of-MMMMM.gguf"; passing the first shard to llama.cpp makes it load
+# the remaining shards automatically from the same directory.
 MODEL_PATH="/models/${MODEL_NAME}.gguf"
 if [ ! -f "$MODEL_PATH" ]; then
     echo "Error: Model file not found at $MODEL_PATH" >&2
     echo "Available models in /models/:" >&2
     ls -1 /models/ 2>/dev/null || echo "No models found"
     exit 1
+fi
+
+SHARD_COUNT=1
+if [[ "${MODEL_NAME}" =~ -([0-9]{5})-of-([0-9]{5})$ ]]; then
+    FIRST_INDEX=$((10#${BASH_REMATCH[1]}))
+    SHARD_COUNT=$((10#${BASH_REMATCH[2]}))
+    SHARD_PREFIX="${MODEL_NAME%-${BASH_REMATCH[1]}-of-${BASH_REMATCH[2]}}"
+    MISSING_SHARDS=()
+    for ((i = FIRST_INDEX; i <= SHARD_COUNT; i++)); do
+        printf -v SHARD_NAME '%s-%05d-of-%05d.gguf' "${SHARD_PREFIX}" "$i" "$SHARD_COUNT"
+        if [ ! -f "/models/${SHARD_NAME}" ]; then
+            MISSING_SHARDS+=("${SHARD_NAME}")
+        fi
+    done
+    if [ ${#MISSING_SHARDS[@]} -gt 0 ]; then
+        echo "Error: Split GGUF is incomplete; missing shard(s):" >&2
+        printf '  %s\n' "${MISSING_SHARDS[@]}" >&2
+        exit 1
+    fi
 fi
 
 # Build server command from env vars
@@ -37,6 +58,16 @@ if [[ "${NO_MMAP}" == "true" ]]; then
     SERVER_CMD+=(--load-mode none)
 fi
 
+# Qwen4 runtime tuning: TENSOR_OVERRIDE is an optional -ot pattern=type list.
+# Leave it empty for Qwen4: the Engram tensor is lazy-read automatically, and
+# any override would disable the --fit pass below.
+if [[ -n "${LAZY_MODE}" ]]; then
+    SERVER_CMD+=(--lazy-mode "${LAZY_MODE}")
+fi
+if [[ -n "${TENSOR_OVERRIDE}" ]]; then
+    SERVER_CMD+=(-ot "${TENSOR_OVERRIDE}")
+fi
+
 # GPU offload / multi-GPU split
 GPU_LAYERS_EFFECTIVE="${GPU_LAYERS:-auto}"
 if [[ "${FORCE_CPU}" == "on" ]]; then
@@ -60,6 +91,12 @@ fi
 if [[ "${FORCE_CPU}" == "on" ]]; then
     FIT_EFFECTIVE=off
     SERVER_CMD+=(--fit off)
+elif [[ -n "${TENSOR_OVERRIDE}" ]]; then
+    # llama.cpp aborts the memory-fit pass when tensor buffer overrides are set,
+    # so disable fit explicitly and let the user control GPU offload.
+    FIT_EFFECTIVE=off
+    SERVER_CMD+=(--fit off)
+    echo "Warning: TENSOR_OVERRIDE is set, so --fit is disabled. Set FIT=off and tune GPU_LAYERS/TENSOR_SPLIT yourself." >&2
 else
     case "${FIT:-on}" in
         off|false|0)
@@ -135,9 +172,27 @@ case "${REASONING}" in
         ;;
 esac
 
-# Jinja chat template
+# Speculative decoding (Qwen4 has an embedded MTP head in Unsloth quants).
+if [[ -n "${SPEC_TYPE}" ]]; then
+    SERVER_CMD+=(--spec-type "${SPEC_TYPE}")
+fi
+if [[ -n "${SPEC_DRAFT_N_MAX}" ]]; then
+    SERVER_CMD+=(--spec-draft-n-max "${SPEC_DRAFT_N_MAX}")
+fi
+
+# Jinja templating is required for Qwen4's built-in tool-calling template, so
+# enable it independently of a custom chat template (default on).
+JINJA_EFFECTIVE="${JINJA:-on}"
 if [[ -n "${CHAT_TEMPLATE}" && -f "${CHAT_TEMPLATE}" ]]; then
-    SERVER_CMD+=(--jinja)
+    JINJA_EFFECTIVE=on
+fi
+case "${JINJA_EFFECTIVE}" in
+    off|false|0) ;;
+    *) SERVER_CMD+=(--jinja) ;;
+esac
+
+# Optional custom chat template override.
+if [[ -n "${CHAT_TEMPLATE}" && -f "${CHAT_TEMPLATE}" ]]; then
     SERVER_CMD+=(--chat-template "$(cat "${CHAT_TEMPLATE}")")
 fi
 
@@ -152,6 +207,17 @@ echo "  Port (external):  ${PORT_EXTERNAL}"
 echo "  Context:    ${CTX_SIZE}"
 echo "  Flash Attn: ${FLASH_ATTN}"
 echo "  Threads:    ${THREADS}"
+echo "  Shards:     ${SHARD_COUNT}"
+echo "  Jinja:      ${JINJA_EFFECTIVE}"
+if [[ -n "${LAZY_MODE}" ]]; then
+    echo "  Lazy mode:  ${LAZY_MODE}"
+fi
+if [[ -n "${TENSOR_OVERRIDE}" ]]; then
+    echo "  Tensor override: ${TENSOR_OVERRIDE}"
+fi
+if [[ -n "${SPEC_TYPE}" ]]; then
+    echo "  Speculative: type=${SPEC_TYPE} n_max=${SPEC_DRAFT_N_MAX:-default}"
+fi
 if [[ "${FORCE_CPU}" == "on" ]]; then
     echo "  Offload:    CPU only"
 else
