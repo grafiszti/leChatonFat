@@ -6,7 +6,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "llama.cpp",
       "options": {
-        "baseURL": "http://localhost:{{PORT_EXTERNAL}}/v1"
+        "baseURL": "http://{{MCP_HOST}}:{{PORT_EXTERNAL}}/v1"
       },
       "models": {
         "{{MODEL_NAME_ALIAS}}": {
@@ -28,16 +28,16 @@
 
   "mcp": {
     "fetch": {
-      "type": "local",
-      "command": ["docker", "run", "-i", "--rm", "mcp/fetch"]
+      "type": "remote",
+      "url": "http://{{MCP_HOST}}:{{MCP_FETCH_PORT}}/mcp"
     },
     "searxng-search": {
-      "type": "local",
-      "command": ["docker", "run", "-i", "--rm", "--network", "lechatonfat_default", "lechatonfat-searxng-mcp"]
+      "type": "remote",
+      "url": "http://{{MCP_HOST}}:{{MCP_SEARXNG_PORT}}/mcp"
     },
     "browser": {
-      "type": "local",
-      "command": ["docker", "run", "-i", "--rm", "--network", "lechatonfat_default", "lechatonfat-mcp-browser"]
+      "type": "remote",
+      "url": "http://{{MCP_HOST}}:{{MCP_BROWSER_PORT}}/mcp"
     }
   }
 }

@@ -42,6 +42,45 @@ services:
       - searxng_data:/etc/searxng
       - ./templates/searxng/settings.yml:/etc/searxng/settings.yml:ro
 
+  searxng-mcp:
+    build:
+      context: ./mcps/searxng
+      network: host
+    container_name: searxng-mcp
+    restart: unless-stopped
+
+    ports:
+      - "${MCP_SEARXNG_PORT:-8082}:8082"
+
+    environment:
+      - SEARXNG_URL=http://searxng:8080
+      - MCP_TRANSPORT=http
+      - PORT=8082
+
+    depends_on:
+      - searxng
+
+  mcp-fetch:
+    build: ./mcps/fetch
+    container_name: mcp-fetch
+    restart: unless-stopped
+
+    ports:
+      - "${MCP_FETCH_PORT:-8083}:8083"
+
+    environment:
+      - MCP_ALLOWED_HOST=${MCP_HOST:-localhost}
+
+  mcp-browser:
+    build: ./mcps/browser
+    container_name: mcp-browser
+    restart: unless-stopped
+
+    ports:
+      - "${MCP_BROWSER_PORT:-8084}:8084"
+
+    command: ["--port", "8084", "--host", "0.0.0.0", "--allowed-hosts", "*"]
+
 volumes:
   llama_cache:
   searxng_data:

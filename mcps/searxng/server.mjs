@@ -1,41 +1,13 @@
+import http from "node:http";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 
 const SEARXNG_URL = process.env.SEARXNG_URL || "http://searxng:8080";
-
-const server = new Server(
-  { name: "searxng-search", version: "1.0.0" },
-  { capabilities: { tools: {} } },
-);
-
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [
-    {
-      name: "search",
-      description: "Search the web using SearXNG metasearch engine",
-      inputSchema: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Search query" },
-          categories: {
-            type: "string",
-            description: "Search category (general, news, science, images, videos, etc.)",
-          },
-          language: {
-            type: "string",
-            description: "Language code (en, fr, de, pl, etc.)",
-          },
-        },
-        required: ["query"],
-      },
-    },
-  ],
-}));
-
 const TIMEOUT_MS = 30_000;
 
 const searchSearXNG = async (query, categories, language) => {
@@ -60,22 +32,87 @@ const searchSearXNG = async (query, categories, language) => {
   }
 };
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  if (request.params.name !== "search") {
-    throw new Error(`Unknown tool: ${request.params.name}`);
-  }
+const createServer = () => {
+  const server = new Server(
+    { name: "searxng-search", version: "1.0.0" },
+    { capabilities: { tools: {} } },
+  );
 
-  const { query, categories = "general", language = "all" } = request.params.arguments ?? {};
-  try {
-    const text = await searchSearXNG(query, categories, language);
-    return { content: [{ type: "text", text }] };
-  } catch (err) {
-    const text = err.name === "AbortError"
-      ? `SearXNG request timed out after ${TIMEOUT_MS / 1000}s`
-      : `SearXNG search failed: ${err.message}`;
-    return { content: [{ type: "text", text }], isError: true };
-  }
-});
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [
+      {
+        name: "search",
+        description: "Search the web using SearXNG metasearch engine",
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Search query" },
+            categories: {
+              type: "string",
+              description: "Search category (general, news, science, images, videos, etc.)",
+            },
+            language: {
+              type: "string",
+              description: "Language code (en, fr, de, pl, etc.)",
+            },
+          },
+          required: ["query"],
+        },
+      },
+    ],
+  }));
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    if (request.params.name !== "search") {
+      throw new Error(`Unknown tool: ${request.params.name}`);
+    }
+
+    const { query, categories = "general", language = "all" } = request.params.arguments ?? {};
+    try {
+      const text = await searchSearXNG(query, categories, language);
+      return { content: [{ type: "text", text }] };
+    } catch (err) {
+      const text = err.name === "AbortError"
+        ? `SearXNG request timed out after ${TIMEOUT_MS / 1000}s`
+        : `SearXNG search failed: ${err.message}`;
+      return { content: [{ type: "text", text }], isError: true };
+    }
+  });
+
+  return server;
+};
+
+if (process.env.MCP_TRANSPORT === "http") {
+  const PORT = Number(process.env.PORT) || 8082;
+
+  const httpServer = http.createServer(async (req, res) => {
+    const { pathname } = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+    if (pathname !== "/mcp") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Not Found" }));
+      return;
+    }
+
+    try {
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      res.on("close", () => transport.close());
+      await createServer().connect(transport);
+      await transport.handleRequest(req, res);
+    } catch (err) {
+      console.error("HTTP MCP error:", err);
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Internal Server Error" }));
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    console.error(`searxng-search MCP (streamable HTTP) listening on 0.0.0.0:${PORT}/mcp`);
+  });
+} else {
+  const transport = new StdioServerTransport();
+  await createServer().connect(transport);
+}
