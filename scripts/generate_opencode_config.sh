@@ -53,6 +53,8 @@ fi
 # ---------------------------------------------------------------------------
 MODEL_NAME=$(env_var "MODEL_NAME")
 MODEL_NAME_ALIAS=$(env_var "MODEL_NAME_ALIAS")
+CTX_SIZE=$(env_var "CTX_SIZE")
+MODEL_OUTPUT_TOKENS=$(env_var "MODEL_OUTPUT_TOKENS")
 PORT=$(env_var "PORT_EXTERNAL")
 SEARXNG_SECRET=$(env_var "SEARXNG_SECRET")
 MCP_HOST=$(env_var "MCP_HOST")
@@ -75,6 +77,22 @@ if [ -z "$PORT" ]; then
     exit 1
 fi
 
+: "${CTX_SIZE:=98304}"
+: "${MODEL_OUTPUT_TOKENS:=16384}"
+
+if ! [[ "$CTX_SIZE" =~ ^[0-9]+$ ]]; then
+    echo "Error: CTX_SIZE must be a positive integer (got '$CTX_SIZE')" >&2
+    exit 1
+fi
+if ! [[ "$MODEL_OUTPUT_TOKENS" =~ ^[0-9]+$ ]]; then
+    echo "Error: MODEL_OUTPUT_TOKENS must be a positive integer (got '$MODEL_OUTPUT_TOKENS')" >&2
+    exit 1
+fi
+if [ "$MODEL_OUTPUT_TOKENS" -ge "$CTX_SIZE" ]; then
+    echo "Error: MODEL_OUTPUT_TOKENS ($MODEL_OUTPUT_TOKENS) must be smaller than CTX_SIZE ($CTX_SIZE)" >&2
+    exit 1
+fi
+
 : "${MCP_HOST:=localhost}"
 : "${MCP_FETCH_PORT:=8083}"
 : "${MCP_SEARXNG_PORT:=8082}"
@@ -94,6 +112,8 @@ sed_escape() {
 
 MODEL_NAME_ESC=$(sed_escape "$MODEL_NAME")
 MODEL_NAME_ALIAS_ESC=$(sed_escape "$MODEL_NAME_ALIAS")
+CTX_SIZE_ESC=$(sed_escape "$CTX_SIZE")
+MODEL_OUTPUT_TOKENS_ESC=$(sed_escape "$MODEL_OUTPUT_TOKENS")
 PORT_ESC=$(sed_escape "$PORT")
 SEARXNG_SECRET_ESC=$(sed_escape "$SEARXNG_SECRET")
 MCP_HOST_ESC=$(sed_escape "$MCP_HOST")
@@ -106,6 +126,8 @@ MCP_BROWSER_PORT_ESC=$(sed_escape "$MCP_BROWSER_PORT")
 # ---------------------------------------------------------------------------
 sed -e "s/{{MODEL_NAME}}/${MODEL_NAME_ESC}/g" \
     -e "s/{{MODEL_NAME_ALIAS}}/${MODEL_NAME_ALIAS_ESC}/g" \
+    -e "s/{{CTX_SIZE}}/${CTX_SIZE_ESC}/g" \
+    -e "s/{{MODEL_OUTPUT_TOKENS}}/${MODEL_OUTPUT_TOKENS_ESC}/g" \
     -e "s/{{PORT_EXTERNAL}}/${PORT_ESC}/g" \
     -e "s/{{SEARXNG_SECRET}}/${SEARXNG_SECRET_ESC}/g" \
     -e "s/{{MCP_HOST}}/${MCP_HOST_ESC}/g" \
@@ -117,6 +139,8 @@ sed -e "s/{{MODEL_NAME}}/${MODEL_NAME_ESC}/g" \
 echo "Successfully generated opencode.json with:"
 echo "  MODEL_NAME:       $MODEL_NAME"
 echo "  MODEL_NAME_ALIAS: $MODEL_NAME_ALIAS"
+echo "  CTX_SIZE:         $CTX_SIZE"
+echo "  OUTPUT_TOKENS:    $MODEL_OUTPUT_TOKENS"
 echo "  PORT:             $PORT"
 echo "  MCP_HOST:         $MCP_HOST"
 echo "  MCP ports:        fetch=$MCP_FETCH_PORT searxng=$MCP_SEARXNG_PORT browser=$MCP_BROWSER_PORT"

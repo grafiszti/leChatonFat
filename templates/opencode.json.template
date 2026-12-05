@@ -10,13 +10,21 @@
       },
       "models": {
         "{{MODEL_NAME_ALIAS}}": {
-          "name": "{{MODEL_NAME_ALIAS}}"
+          "name": "{{MODEL_NAME_ALIAS}}",
+          "limit": {
+            "context": {{CTX_SIZE}},
+            "output": {{MODEL_OUTPUT_TOKENS}}
+          }
         }
       }
     }
   },
 
   "model": "llamacpp/{{MODEL_NAME_ALIAS}}",
+
+  "compaction": {
+    "auto": true
+  },
 
   "disabled_providers": [
     "openai",

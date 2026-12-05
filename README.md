@@ -48,6 +48,7 @@ Use `make copy_env` to create `.env` file with all settings to configure:
 | `HF_REPO`          | `unsloth/Qwen4-35B-A3B-GGUF`              | Hugging Face repository for model download                                                     |
 | `HF_SUBDIR`        | `UD-Q3_K_XL`                              | Subfolder inside `HF_REPO` holding this quant                                                  |
 | `CTX_SIZE`         | `98304`                                   | Context window size in tokens                                                                  |
+| `MODEL_OUTPUT_TOKENS` | `16384`                                | Output budget declared to opencode; must be below `CTX_SIZE` (drives auto-compaction)          |
 | `FLASH_ATTN`       | `on`                                      | Enable flash attention                                                                         |
 | `THREADS`          | `5`                                       | CPU threads for inference                                                                      |
 | `BATCH_SIZE`       | `256`                                     | Prompt processing batch size                                                                   |
@@ -161,7 +162,15 @@ Adjust these in `.env` after copying from the template.
 
 ### Auto-generated opencode.json
 
-Run `make generate_opencode_config` to generate `opencode.json` from `templates/opencode.json.template` using values from `.env`. This updates the provider URL, model name, model alias, and MCP configurations automatically.
+Run `make generate_opencode_config` to generate `opencode.json` from `templates/opencode.json.template` using values from `.env`. This updates the provider URL, model name, model alias, context/output limits, and MCP configurations automatically.
+
+The generated model entry declares `limit.context` from `CTX_SIZE` and
+`limit.output` from `MODEL_OUTPUT_TOKENS`. This is required: for a model that
+openCode does not know from models.dev, the context limit defaults to `0`, which
+disables automatic compaction. Without an accurate limit openCode keeps sending
+the full history and llama.cpp's window fills up, so requests stall instead of
+being compacted. Keep `MODEL_OUTPUT_TOKENS` below `CTX_SIZE`; auto-compaction
+then starts when prompt plus output reaches `CTX_SIZE - MODEL_OUTPUT_TOKENS`.
 
 The generated config points Opencode at the MCP servers over the local network (streamable HTTP, no stdio):
 
