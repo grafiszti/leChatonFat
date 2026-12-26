@@ -196,6 +196,14 @@ if [[ -n "${CHAT_TEMPLATE}" && -f "${CHAT_TEMPLATE}" ]]; then
     SERVER_CMD+=(--chat-template "$(cat "${CHAT_TEMPLATE}")")
 fi
 
+# Optional extra flags for tuning experiments (space-separated).
+# Example: LLAMA_EXTRA_ARGS="--n-cpu-moe 20 --threads-batch 8"
+# Quoted regexes are not preserved here; use TENSOR_OVERRIDE for -ot patterns.
+if [[ -n "${LLAMA_EXTRA_ARGS:-}" ]]; then
+    read -r -a EXTRA_ARGS <<< "${LLAMA_EXTRA_ARGS}"
+    SERVER_CMD+=("${EXTRA_ARGS[@]}")
+fi
+
 # Print startup configuration
 echo "Starting llama.cpp server..."
 echo "  Model:      ${MODEL_NAME}"
@@ -209,6 +217,9 @@ echo "  Flash Attn: ${FLASH_ATTN}"
 echo "  Threads:    ${THREADS}"
 echo "  Shards:     ${SHARD_COUNT}"
 echo "  Jinja:      ${JINJA_EFFECTIVE}"
+if [[ -n "${LLAMA_EXTRA_ARGS:-}" ]]; then
+    echo "  Extra args: ${LLAMA_EXTRA_ARGS}"
+fi
 if [[ -n "${LAZY_MODE}" ]]; then
     echo "  Lazy mode:  ${LAZY_MODE}"
 fi

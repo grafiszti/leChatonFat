@@ -5,7 +5,7 @@ LLAMA_IMAGE_GPU ?= ghcr.io/ggml-org/llama.cpp:server-cuda-b12973
 .PHONY: up down validate mcp_validate check_docker check_gpu smoke_test \
 	build-mcp-browser build-searxng-mcp build-mcp-fetch build-mcp \
 	generate_opencode_config copy_env install_opencode install_huggingface_cli \
-	download_qwen
+	download_qwen context_recall
 
 # ---------------------------- Docker management ----------------------------
 up:
@@ -30,6 +30,9 @@ check_gpu:
 
 smoke_test:
 	@bash scripts/smoke_test.sh
+
+context_recall:
+	@python3 scripts/context_recall_test.py $(ARGS)
 
 # ---------------------------- MCP server images ----------------------------
 build-mcp-browser:

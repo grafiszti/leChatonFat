@@ -23,7 +23,16 @@
   "model": "llamacpp/{{MODEL_NAME_ALIAS}}",
 
   "compaction": {
-    "auto": true
+    "auto": {{COMPACTION_AUTO}},
+    "prune": {{COMPACTION_PRUNE}},
+    "reserved": {{COMPACTION_RESERVED}},
+    "preserve_recent_tokens": {{COMPACTION_PRESERVE_RECENT_TOKENS}},
+    "tail_turns": {{COMPACTION_TAIL_TURNS}}
+  },
+
+  "tool_output": {
+    "max_lines": {{TOOL_OUTPUT_MAX_LINES}},
+    "max_bytes": {{TOOL_OUTPUT_MAX_BYTES}}
   },
 
   "disabled_providers": [

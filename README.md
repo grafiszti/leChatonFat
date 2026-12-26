@@ -41,22 +41,41 @@ make validate
 ### Model
 Use `make copy_env` to create `.env` file with all settings to configure:
 
-| Variable           | Default                                   | Description                                                                                    |
-|--------------------|-------------------------------------------|------------------------------------------------------------------------------------------------|
-| `MODEL_NAME`       | `Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002` | GGUF model filename (without `.gguf` extension)                                                |
-| `MODEL_NAME_ALIAS` | `qwen4-35b`                               | Alias exposed by the server and used in opencode.json                                          |
-| `HF_REPO`          | `unsloth/Qwen4-35B-A3B-GGUF`              | Hugging Face repository for model download                                                     |
-| `HF_SUBDIR`        | `UD-Q3_K_XL`                              | Subfolder inside `HF_REPO` holding this quant                                                  |
-| `CTX_SIZE`         | `98304`                                   | Context window size in tokens                                                                  |
-| `MODEL_OUTPUT_TOKENS` | `16384`                                | Output budget declared to opencode; must be below `CTX_SIZE` (drives auto-compaction)          |
-| `FLASH_ATTN`       | `on`                                      | Enable flash attention                                                                         |
-| `THREADS`          | `5`                                       | CPU threads for inference                                                                      |
-| `BATCH_SIZE`       | `256`                                     | Prompt processing batch size                                                                   |
-| `CACHE_TYPE_K`     | `q4_0`                                    | KV cache type for K tensor                                                                     |
-| `CACHE_TYPE_V`     | `q4_0`                                    | KV cache type for V tensor                                                                     |
-| `NO_MMAP`          | `false`                                   | Disable memory-mapped loading (`--load-mode none`). Keep `false` for Qwen4 (Engram needs mmap) |
-| `PARALLEL`         | `1`                                       | Context parallelism                                                                            |
-| `CACHE_RAM`        | `4096`                                    | KV cache memory budget in MiB                                                                  |
+| Variable              | Default                                   | Description                                                                                    |
+|-----------------------|-------------------------------------------|------------------------------------------------------------------------------------------------|
+| `MODEL_NAME`          | `Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002` | GGUF model filename (without `.gguf` extension)                                                |
+| `MODEL_NAME_ALIAS`    | `qwen4-35b`                               | Alias exposed by the server and used in opencode.json                                          |
+| `HF_REPO`             | `unsloth/Qwen4-35B-A3B-GGUF`              | Hugging Face repository for model download                                                     |
+| `HF_SUBDIR`           | `UD-Q3_K_XL`                              | Subfolder inside `HF_REPO` holding this quant                                                  |
+| `CTX_SIZE`            | `98304`                                   | Context window size in tokens;                                                                 |
+| `MODEL_OUTPUT_TOKENS` | `16384`                                   | Output budget declared to opencode; must be below `CTX_SIZE`                                   |
+| `FLASH_ATTN`          | `on`                                      | Enable flash attention                                                                         |
+| `THREADS`             | `5`                                       | CPU threads for inference                                                                      |
+| `BATCH_SIZE`          | `256`                                     | Prompt processing batch size                                                                   |
+| `CACHE_TYPE_K`        | `q4_0`                                    | KV cache type for K tensor                                                                     |
+| `CACHE_TYPE_V`        | `q4_0`                                    | KV cache type for V tensor                                                                     |
+| `NO_MMAP`             | `false`                                   | Disable memory-mapped loading (`--load-mode none`). Keep `false` for Qwen4 (Engram needs mmap) |
+| `PARALLEL`            | `1`                                       | Context parallelism                                                                            |
+| `CACHE_RAM`           | `4096`                                    | KV cache memory budget in MiB                                                                  |
+
+### Compaction and tool output
+
+These values are rendered into `opencode.json` by
+`make generate_opencode_config`. They keep OpenCode from filling the context
+to llama.cpp's hard limit and repeatedly compacting.
+
+| Variable                            | Default | Description                                                             |
+|-------------------------------------|---------|-------------------------------------------------------------------------|
+| `COMPACTION_AUTO`                   | `true`  | Enable automatic compaction                                             |
+| `COMPACTION_PRUNE`                  | `true`  | Prune old tool output before compaction                                 |
+| `COMPACTION_RESERVED`               | `16384` | Tokens kept free; compaction starts at `CTX_SIZE - COMPACTION_RESERVED` |
+| `COMPACTION_PRESERVE_RECENT_TOKENS` | `16000` | Recent history kept verbatim after compaction                           |
+| `COMPACTION_TAIL_TURNS`             | `15`    | Maximum recent user turns retained; `0` uses the token budget only      |
+| `TOOL_OUTPUT_MAX_LINES`             | `200`   | Maximum lines stored from one tool result                               |
+| `TOOL_OUTPUT_MAX_BYTES`             | `8192`  | Maximum bytes stored from one tool result                               |
+
+See [docs/context_and_compaction.md](docs/context_and_compaction.md) for the
+context-size ladder and the OpenSpec session pattern.
 
 ### Split GGUF models
 
@@ -81,13 +100,14 @@ models it reads `HF_SUBDIR` and downloads each shard from
 | `MAIN_GPU`     | *(empty)* | GPU index for `none`/`row` modes (empty = default `0`)                                 |
 
 ### Memory Fit
-| Variable      | Default | Description                                                    |
-|---------------|---------|----------------------------------------------------------------|
-| `FIT`         | `on`    | Auto-adjust unset offload/context args to fit device memory    |
-| `FIT_TARGET`  | `512`   | Target free-memory margin per device in MiB                    |
-| `FIT_CTX`     | `98304` | Minimum context size the fit pass may choose                   |
-| `UBATCH_SIZE` | `256`   | Physical batch size for prompt processing                      |
-| `POLL_BATCH`  | `0`     | Poll batch size                                                |
+| Variable           | Default   | Description                                                    |
+|--------------------|-----------|----------------------------------------------------------------|
+| `FIT`              | `on`      | Auto-adjust unset offload/context args to fit device memory    |
+| `FIT_TARGET`       | `512`     | Target free-memory margin per device in MiB                    |
+| `FIT_CTX`          | `98304`   | Minimum context size the fit pass may choose                   |
+| `UBATCH_SIZE`      | `256`     | Physical batch size for prompt processing                      |
+| `POLL_BATCH`       | `0`       | Poll batch size                                                |
+| `LLAMA_EXTRA_ARGS` | *(empty)* | Extra llama.cpp flags for tuning experiments (space-separated) |
 
 ### Multi-GPU splitting
 
@@ -162,15 +182,24 @@ Adjust these in `.env` after copying from the template.
 
 ### Auto-generated opencode.json
 
-Run `make generate_opencode_config` to generate `opencode.json` from `templates/opencode.json.template` using values from `.env`. This updates the provider URL, model name, model alias, context/output limits, and MCP configurations automatically.
+Run `make generate_opencode_config` to generate `opencode.json` from `templates/opencode.json.template` using 
+values from `.env`. This updates the provider URL, model name, model alias, context/output limits, compaction 
+guardrails, tool-output caps, and MCP configurations automatically.
 
 The generated model entry declares `limit.context` from `CTX_SIZE` and
 `limit.output` from `MODEL_OUTPUT_TOKENS`. This is required: for a model that
 openCode does not know from models.dev, the context limit defaults to `0`, which
 disables automatic compaction. Without an accurate limit openCode keeps sending
 the full history and llama.cpp's window fills up, so requests stall instead of
-being compacted. Keep `MODEL_OUTPUT_TOKENS` below `CTX_SIZE`; auto-compaction
-then starts when prompt plus output reaches `CTX_SIZE - MODEL_OUTPUT_TOKENS`.
+being compacted.
+
+The generated config also sets `compaction.reserved`, `compaction.prune`,
+`compaction.preserve_recent_tokens`, `compaction.tail_turns`, and
+`tool_output` caps. OpenCode starts compaction near
+`CTX_SIZE - COMPACTION_RESERVED`, not at the model's hard limit, which is what
+prevents the repeated compaction loop. See
+[docs/context_and_compaction.md](docs/context_and_compaction.md) for the
+context-size ladder, recall test, and OpenSpec session pattern.
 
 The generated config points Opencode at the MCP servers over the local network (streamable HTTP, no stdio):
 
@@ -211,6 +240,7 @@ HTTP 421).
 | `make check_gpu`                | Verify GPU and NVIDIA runtime setup                                     |
 | `make check_docker`             | Verify Docker and Docker Compose                                        |
 | `make smoke_test`               | Run a sample chat completion request                                    |
+| `make context_recall`           | Run a long-context recall check (`ARGS="--tokens 96000"`)               |
 | `make generate_opencode_config` | Generate `opencode.json` from `.env`                                    |
 | `make copy_env`                 | Copy `templates/.env.template` to `.env`                                |
 | `make download_qwen`            | Download the default Qwen4 shards (or single-file model) to `./models/` |
@@ -280,12 +310,25 @@ If Opencode on another computer cannot reach the MCP servers:
 4. Allow the ports through the firewall: `sudo ufw allow from 192.168.0.0/24 to any port 8082:8084`
 5. If the fetch endpoint returns HTTP 421, the request `Host` header is not whitelisted — fix `MCP_HOST` and restart with `docker compose up -d mcp-fetch`
 
+### Repeated compaction / context overflow
+If a session compacts repeatedly or requests exceed the context:
+
+1. Confirm `CTX_SIZE` and `FIT_CTX` match and that the llama container was recreated after changing them.
+2. Confirm `opencode.json` has `compaction.reserved` set; `auto: true` alone is not enough.
+3. Keep `COMPACTION_PRUNE=true` and lower `COMPACTION_PRESERVE_RECENT_TOKENS` if the window still fills.
+4. Cap tool output with `TOOL_OUTPUT_MAX_LINES` and `TOOL_OUTPUT_MAX_BYTES`.
+5. Use one OpenSpec change per session/worktree. Start apply, verify, and archive in fresh sessions.
+6. Run `make context_recall ARGS="--tokens 96000"` to check long-context recall.
+
 ### Out of Memory
 If you encounter OOM errors:
 - Use a smaller model
-- Reduce `THREADS` or `CTX_SIZE`
+- Reduce `THREADS`, `CTX_SIZE`, or `UBATCH_SIZE`
 - Set `FORCE_CPU=on` to disable GPU offloading
-- Reduce `CACHE_RAM` or use a higher cache type (`q4_0` → `f16`)
+- Keep `CACHE_TYPE_K`/`CACHE_TYPE_V` at `q4_0` for long contexts; `q8_0` and
+  `f16` use more VRAM
+- Increase CPU expert offload with `LLAMA_EXTRA_ARGS="--n-cpu-moe N"` (see
+  [docs/tuning_experiments.md](docs/tuning_experiments.md))
 - For Qwen4: keep `TENSOR_OVERRIDE` empty (it disables `--fit`), raise
   `FIT_TARGET` (e.g. `2048`), or temporarily set `SPEC_TYPE=` to drop MTP
 
